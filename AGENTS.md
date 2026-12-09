@@ -31,8 +31,6 @@ Prerequisites: `global.json` pins SDK 11.0.100 (`rollForward: latestMinor`). The
 CI job `build` in `.github/workflows/ci.yml`:
 
 ```bash
-dotnet tool restore
-VERSION=$(dotnet dotnet-gitversion /output json /showvariable SemVer)
 dotnet restore ZeroAlloc.Resilience.slnx
 dotnet build ZeroAlloc.Resilience.slnx --configuration Release --no-restore
 dotnet test ZeroAlloc.Resilience.slnx --configuration Release --no-build --verbosity normal --logger "trx;LogFilePrefix=test-results" --collect "XPlat Code Coverage" --settings coverage.runsettings --results-directory TestResults
