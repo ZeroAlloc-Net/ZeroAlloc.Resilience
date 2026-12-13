@@ -7,6 +7,10 @@ one NuGet package, `ZeroAlloc.Resilience`; the generator ships inside it. The ge
 appears only when the consumer also references `Microsoft.Extensions.DependencyInjection.Abstractions`,
 which the package does not bring.
 
+## Product-line standards
+
+This repository is part of a .NET product line. Read the [product-line standards](https://github.com/MarcelRoozekrans/product-line/blob/main/standards.md) before changing anything: they hold the rules for every product, including how to build (a failing test first, the cause before a fix, build and test output before calling work done) and what may appear in commits, pull requests and issues. Build sessions do not use superpowers. This file adds what is specific to this repository.
+
 ## Layout
 
 - `src/ZeroAlloc.Resilience` is the only package. It targets `net10.0;net11.0` and bundles the
