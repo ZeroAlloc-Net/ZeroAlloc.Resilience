@@ -63,6 +63,41 @@ Measured in the same session as the Polly comparison, in one BenchmarkDotNet run
 
 § The rejection check allocates nothing; the 912 B is the `ResilienceException` the proxy throws and the benchmark catches through the awaited `ValueTask`. Both fast-reject paths throw the same exception, so they allocate the same.
 
+## Re-measured against hand-written baselines
+
+Measured 2026-12-15 on an Intel Core i9-12900HK laptop (AC power, Windows 11, .NET 10.0.16, BenchmarkDotNet 0.15.8), out of process, three launches per benchmark, not pinned to cores, with chat clients and a browser open. Allocations are exact; speed is a same-run ratio, shown as the mean of the three launches and the lowest to highest launch. The Polly comparison and the earlier self-benchmark table above are not re-run here.
+
+**Proxy against a hand-written equivalent** (`HandWrittenBaselineBenchmarks`; the hand-written code is each category's `Baseline`):
+
+| Benchmark | Proxy / hand-written | Launch range | Proxy alloc | Hand-written alloc |
+|---|---:|---:|---:|---:|
+| Circuit breaker, closed | 0.84 | 0.82–0.85 | 0 B | 0 B |
+| Retry, first attempt succeeds | 1.35 | 1.28–1.46 | 0 B | 0 B |
+| Retry, 2 failures then success, no backoff | 1.09 | 1.09–1.10 | 432 B | 432 B |
+
+The retry happy-path baseline is a few nanoseconds and BenchmarkDotNet flagged it as multimodal, so its ratio carries the widest range here. The two-failure row allocates what the hand-written loop allocates, which is the two exceptions the inner call throws.
+
+**Single-thread cost of each policy, same run** (`ResilienceBenchmarks`, three benchmarks selected). There is no hand-written baseline for these, so the ratio is to the closed circuit breaker proxy, the cheapest of the three:
+
+| Benchmark | Ratio to circuit breaker closed | Launch range | Allocated |
+|---|---:|---:|---:|
+| Circuit breaker, closed | 1.00 | | 0 B |
+| Rate limit, token available | 3.04 | 2.95–3.17 | 0 B |
+| All four policies, happy path, `CancellationToken.None` | 10.37 | 9.65–11.58 | 0 B |
+
+The all-policies row allocates 0 B now, down from the 144 B of the earlier capture. Its time relative to the circuit breaker is about what the earlier table showed relative to the retry proxy (9.5), so the reuse of the timeout source removed the allocation without a visible change in time.
+
+**Eight threads** (`MultiThreadBenchmarks`; each figure is per call):
+
+| Benchmark | Ratio to circuit breaker closed | Launch range |
+|---|---:|---:|
+| Circuit breaker, closed, 8 threads | 1.00 | |
+| Rate limit, token available, 8 threads | 37.9 | 35.2–40.5 |
+
+No allocation figure is published for these rows. BenchmarkDotNet printed none, but the figure comes from the benchmark thread and `Parallel.For` runs the calls on worker threads, so it cannot show their allocations. The single-thread rows above and the gates in `HappyPathAllocationTests` carry the 0 B claim.
+
+The benchmark's own direct-call baseline measured 0.08 ns per call, below what BenchmarkDotNet can resolve, so ratios to it are not published. The rate limiter is far more costly than the breaker under contention: its token bucket is a shared atomic that all eight threads update, while the closed breaker only reads. No before-and-after of R4 or R5 was run, so these rows show the current state, not the effect of those changes.
+
 ## What drives each result
 
 **Direct call** — `ValueTask.FromResult("ok")` from the inner implementation. Baseline reference.
