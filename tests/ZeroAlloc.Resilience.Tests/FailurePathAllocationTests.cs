@@ -52,7 +52,7 @@ public class FailurePathAllocationTests
     // trace the runtime records while it unwinds the proxy and the caller's synchronous wait,
     // measured on .NET 10 x64. docs/performance.md lists it as the cost of load shedding. The
     // benchmark table there awaits the call instead and reads 912 B.
-    private const long RejectedCallBytes = 984;
+    private const long RejectedCallBytes = 1160;
 
     // Two InvalidOperationExceptions from the inner call, caught by the retry loop, and the
     // third attempt's result.

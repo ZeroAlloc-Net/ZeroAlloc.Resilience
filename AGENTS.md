@@ -103,9 +103,11 @@ solution and fails when a packed DLL references Roslyn above 5.0.0.
   only when `TryReset` succeeds. A token that can be cancelled needs a linked source, 160 B per `[Timeout]`
   call, and `[Retry(PerAttemptTimeoutMs = ...)]` one per attempt (`docs/core-concepts/retry.md`); the
   allocation tests cover the first, not the second, so do not claim 0 B for a per-attempt timeout.
-  `PendingAllocationTests` covers an inner call that is still pending when the proxy returns, and
-  `FailurePathAllocationTests` the rejection and retry-failure paths. Generated `ValueTask` methods use
-  `PoolingAsyncValueTaskMethodBuilder`, so a returned `ValueTask` is single-use.
+  `PendingAllocationTests` covers an inner call that is still pending when the proxy returns, where
+  the boxed async state machine is the cost, and `FailurePathAllocationTests` the rejection and
+  retry-failure paths. A proxy method's `ValueTask` is backed by a `Task`, and callers block on it
+  with `GetAwaiter().GetResult()` while it is pending, the benchmark setup included, so a pooled
+  builder, which makes that throw, is a breaking change.
 - This repo's benchmark project targets `net10.0` only, unlike the org rule of targeting every LTS
   framework. It compares against Polly.Core, so published ratios come from that one runtime.
 - The AOT smoke targets `net11.0` and makes `IL2026`, `IL2067`, `IL2075`, `IL2091`, `IL3050` and `IL3051`

@@ -107,7 +107,6 @@ internal static class ResilienceWriter
         var asyncKw = method.IsAsync ? "async " : "";
         if (method.ExplicitImplementations.Length == 0)
         {
-            WritePooledBuilder(sb, method);
             sb.AppendLine(MethodHeader(method.ExplicitInterface, method.HidesObjectMember, asyncKw, method.ReturnTypeFqn, method.Name,
                 method.TypeParameterList, method.ParameterList, method.ConstraintClauses, method.ExplicitConstraintClauses));
             WriteMethodBody(sb, method);
@@ -132,30 +131,10 @@ internal static class ResilienceWriter
         }
 
         var parameters = method.ParameterList.Length == 0 ? "" : ", " + method.ParameterList;
-        WritePooledBuilder(sb, method);
         sb.AppendLine($"    private {asyncKw}{method.ReturnTypeFqn} __{method.HelperName}_Resilient{method.TypeParameterList}(int __declaration{parameters}){method.ConstraintClauses}");
         WriteMethodBody(sb, method);
 
         WriteInnerDispatch(sb, method, declarations);
-    }
-
-    // An async ValueTask or ValueTask<T> method gets a pooled state-machine box. When the inner
-    // call is still pending, the proxy's async state machine is boxed on the heap for every call;
-    // the pooling builder reuses that box once the consumer has read the result. A ValueTask may
-    // be awaited once, and the pooled box relies on it. The attribute names the unbound builder,
-    // so it works for generic methods too. Task methods keep Task's own builder, which has no
-    // pooled variant.
-    private static void WritePooledBuilder(StringBuilder sb, MethodModel method)
-    {
-        if (!method.IsAsync) return;
-
-        const string valueTask = "global::System.Threading.Tasks.ValueTask";
-        const string builder = "global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder";
-        var returnType = method.ReturnTypeFqn;
-        if (string.Equals(returnType, valueTask, System.StringComparison.Ordinal))
-            sb.AppendLine($"    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof({builder}))]");
-        else if (returnType.StartsWith(valueTask + "<", System.StringComparison.Ordinal))
-            sb.AppendLine($"    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof({builder}<>))]");
     }
 
     // The inner call for one declaration of a collapsed member, through that declaration's own

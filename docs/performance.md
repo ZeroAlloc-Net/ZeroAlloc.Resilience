@@ -83,18 +83,18 @@ Measured in the same session as the Polly comparison, in one BenchmarkDotNet run
 
 Every figure in this section is asserted exactly by a test on each run (.NET 10, x64, Linux), in `HappyPathAllocationTests`, `PendingAllocationTests` and `FailurePathAllocationTests`.
 
-**Inner call still pending.** A real inner call finishes after the proxy has returned, so the proxy's `async` state machine is boxed on the heap. Generated methods that return `ValueTask` or `ValueTask<T>` use `PoolingAsyncValueTaskMethodBuilder`, which hands the box back once the caller has read the result. Two shapes are measured:
+**Inner call still pending.** A real inner call finishes after the proxy has returned, so the proxy's `async` state machine is boxed on the heap, and the box is the proxy's cost for the call. It holds the method's locals, so it grows with the policies:
 
-| Shape | Retry | CircuitBreaker, RateLimit | All policies |
-|---|---:|---:|---:|
-| Call finishes right after it returns (steady state) | **0 B** | **0 B** | **0 B** |
-| Call still pending when the measurement ends | 184 B | 152 B | 344 B |
+| Policies on the method | Box | A call still pending also holds |
+|---|---:|---:|
+| `[CircuitBreaker]` or `[RateLimit]` | 144 B | |
+| `[Retry]`, with or without those | 176 B | |
+| `[Timeout]` | 152 B | the 144 B source and timer |
+| All four | 192 B | the 144 B source and timer |
 
-The first row is what a caller sees once the pool is warm. The second is the cost of calls that nobody has consumed yet: every one rents a box that is not back, and `[Timeout]` holds the proxy's spare source with it, 152 B of the all-policies figure. Before pooling the second row read 176 B, 144 B and 328 B, and the first row read the same, because nothing was ever handed back.
+A call that has finished has given the `[Timeout]` source back, so it costs the box alone. A call that is still pending holds the proxy's spare source, and the next call makes another. The gates are `PendingAllocationTests`.
 
-A `ValueTask` a proxy method returns is single-use: await it once, and do not block on it with `GetAwaiter().GetResult()` or `.Result` before it has completed.
-
-**Failure paths.** A rejected call allocates the `ResilienceException` it throws and the stack trace recorded while it unwinds: 984 B for an open circuit, an exhausted rate limit and an open circuit under all policies, the same exception each time. A retry that fails twice and then succeeds, with no backoff so that the whole call runs on one thread, allocates 592 B, which is the two exceptions the inner call throws. The benchmark rows above that read 912 B and 952 B come from other captures, which await the call and, for the retry, wait on `Task.Delay`; the gates measure a synchronous wait on the calling thread, so the figures differ by the way the exception is observed.
+**Failure paths.** A rejected call allocates the `ResilienceException` it throws and the stack trace recorded while it unwinds: 1,160 B for an open circuit, an exhausted rate limit and an open circuit under all policies, the same exception each time. A retry that fails twice and then succeeds, with no backoff so that the whole call runs on one thread, allocates 592 B, which is the two exceptions the inner call throws. The benchmark rows above that read 912 B and 952 B come from other captures, which await the call and, for the retry, wait on `Task.Delay`; the gates measure a synchronous wait on the calling thread, so the figures differ by the way the exception is observed.
 
 ## Design invariants
 

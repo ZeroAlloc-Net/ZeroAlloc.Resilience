@@ -37,7 +37,6 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
         _postAsyncTimeout = (policies.PostAsyncTimeout ?? throw new global::System.ArgumentException("MyServiceResiliencePolicies.PostAsyncTimeout is null.", nameof(policies)));
     }
 
-    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<string> GetAsync(string id, global::System.Threading.CancellationToken ct)
     {
         var __pooled = !ct.CanBeCanceled;
@@ -91,7 +90,6 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
         }
     }
 
-    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     public async global::System.Threading.Tasks.ValueTask PostAsync(string data, global::System.Threading.CancellationToken ct)
     {
         var __pooled = !ct.CanBeCanceled;

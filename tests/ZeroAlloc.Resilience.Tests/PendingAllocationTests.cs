@@ -11,11 +11,11 @@ namespace ZeroAlloc.Resilience.Tests;
 // that is still pending when the proxy returns. The figures are what the proxy itself costs per
 // call, on top of the inner call's own task, which the fake builds up front.
 //
-// Two shapes. Pending gates leave every call pending until the measurement ends, so each call
-// rents a fresh state-machine box and nothing is ever handed back: the cost of a call that
-// nobody has consumed yet. Steady-state gates finish each call right after it returned, as real
-// I/O does, so the generated ValueTask methods reuse one pooled box (PoolingAsyncValueTaskMethodBuilder)
-// and the cost per call is what the proxy allocates once it is warm.
+// Every async method of a proxy boxes its state machine on the heap when the inner call is not
+// finished yet: that box is the cost of the call. Two shapes are measured. Pending gates leave
+// every call pending until the measurement ends. Completed-after-call gates finish each call
+// right after it returned, as real I/O does; the box is still allocated, and what differs from
+// the pending shape is that a [Timeout] call has given its source back by then.
 
 // An inner service whose every call returns a task that stays pending until Complete. Each call
 // takes its own source, so no task collects more than one continuation: a shared task would grow
@@ -61,20 +61,19 @@ public class PendingAllocationTests
     // margin covers the gate's own settling calls.
     private const int Capacity = 20_000;
 
-    // Pooled state-machine box of a ValueTask<string> method that is still pending, measured on
-    // .NET 10 x64. It is 8 B more than the unpooled box (144 B) it replaces, the price of the
-    // fields that let it be rented again.
-    private const long PooledBox = 152;
-
-    // The same box with the retry loop's locals: __lastEx, the attempt counter and the token.
-    private const long PooledRetryBox = 184;
-
-    // The box of the method with every policy: the retry loop's locals plus the timeout source.
-    private const long PooledAllPoliciesBox = 192;
+    // The state-machine box of a ValueTask<string> method, measured on .NET 10 x64. It holds the
+    // method's locals, so it grows with the policies the method runs: a plain circuit breaker
+    // or rate limiter, the retry loop's __lastEx and attempt counter, the timeout source and its
+    // token, and all of them together.
+    private const long BoxCircuitBreakerOrRateLimit = 144;
+    private const long BoxRetry = 176;
+    private const long BoxTimeout = 152;
+    private const long BoxAllPolicies = 192;
 
     // The source a pending call holds until it finishes: a CancellationTokenSource and the timer
-    // CancelAfter arms.
-    private const long PendingTimeoutSource = 152;
+    // CancelAfter arms. Every pending call holds the proxy's one spare source, so the next call
+    // makes another.
+    private const long PendingTimeoutSource = 144;
 
     // The bytes per call, with the generated proxy called until the task it returns is stored
     // and left pending, and the tasks completed and awaited afterwards.
@@ -162,59 +161,60 @@ public class PendingAllocationTests
 
     [OptimizedBuildFact]
     public async Task Retry_PendingInner() =>
-        (await BytesPerPendingCall(Retry).ConfigureAwait(true)).Should().Be(PooledRetryBox, "[Retry] pending inner");
+        (await BytesPerPendingCall(Retry).ConfigureAwait(true)).Should().Be(BoxRetry, "[Retry] pending inner");
 
     [OptimizedBuildFact]
     public async Task CircuitBreaker_PendingInner() =>
-        (await BytesPerPendingCall(CircuitBreaker).ConfigureAwait(true)).Should().Be(PooledBox, "[CircuitBreaker] pending inner");
+        (await BytesPerPendingCall(CircuitBreaker).ConfigureAwait(true)).Should().Be(BoxCircuitBreakerOrRateLimit, "[CircuitBreaker] pending inner");
 
     [OptimizedBuildFact]
     public async Task CircuitBreakerWithFallback_PendingInner() =>
-        (await BytesPerPendingCall(CircuitBreakerWithFallback).ConfigureAwait(true)).Should().Be(PooledBox, "[CircuitBreaker] with fallback, pending inner");
+        (await BytesPerPendingCall(CircuitBreakerWithFallback).ConfigureAwait(true)).Should().Be(BoxCircuitBreakerOrRateLimit, "[CircuitBreaker] with fallback, pending inner");
 
     [OptimizedBuildFact]
     public async Task RateLimit_PendingInner() =>
-        (await BytesPerPendingCall(RateLimit).ConfigureAwait(true)).Should().Be(PooledBox, "[RateLimit] pending inner");
+        (await BytesPerPendingCall(RateLimit).ConfigureAwait(true)).Should().Be(BoxCircuitBreakerOrRateLimit, "[RateLimit] pending inner");
 
     [OptimizedBuildFact]
     public async Task RetryRateLimitAndCircuitBreaker_PendingInner() =>
-        (await BytesPerPendingCall(NoTimeoutPolicies).ConfigureAwait(true)).Should().Be(PooledRetryBox, "[Retry] [RateLimit] [CircuitBreaker] pending inner");
+        (await BytesPerPendingCall(NoTimeoutPolicies).ConfigureAwait(true)).Should().Be(BoxRetry, "[Retry] [RateLimit] [CircuitBreaker] pending inner");
 
     // Every pending call holds the proxy's one spare source until it finishes, so the next call
-    // makes another: a new source per call, plus the box.
+    // makes another: a new source per call, plus the box. A call that has finished gave its
+    // source back, which is why the completed-after-call gates below carry the box alone.
     [OptimizedBuildFact]
     public async Task Timeout_PendingInner() =>
-        (await BytesPerPendingCall(Timeout).ConfigureAwait(true)).Should().Be(PooledBox + PendingTimeoutSource, "[Timeout] pending inner");
+        (await BytesPerPendingCall(Timeout).ConfigureAwait(true)).Should().Be(BoxTimeout + PendingTimeoutSource, "[Timeout] pending inner");
 
     [OptimizedBuildFact]
     public async Task AllPolicies_PendingInner() =>
-        (await BytesPerPendingCall(AllPolicies).ConfigureAwait(true)).Should().Be(PooledAllPoliciesBox + PendingTimeoutSource, "[Retry] [Timeout] [RateLimit] [CircuitBreaker] pending inner");
+        (await BytesPerPendingCall(AllPolicies).ConfigureAwait(true)).Should().Be(BoxAllPolicies + PendingTimeoutSource, "[Retry] [Timeout] [RateLimit] [CircuitBreaker] pending inner");
 
     [OptimizedBuildFact]
-    public async Task Retry_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(Retry).ConfigureAwait(true)).Should().Be(0, "[Retry] steady state");
+    public async Task Retry_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(Retry).ConfigureAwait(true)).Should().Be(BoxRetry, "[Retry] completed after the call");
 
     [OptimizedBuildFact]
-    public async Task CircuitBreaker_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(CircuitBreaker).ConfigureAwait(true)).Should().Be(0, "[CircuitBreaker] steady state");
+    public async Task CircuitBreaker_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(CircuitBreaker).ConfigureAwait(true)).Should().Be(BoxCircuitBreakerOrRateLimit, "[CircuitBreaker] completed after the call");
 
     [OptimizedBuildFact]
-    public async Task CircuitBreakerWithFallback_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(CircuitBreakerWithFallback).ConfigureAwait(true)).Should().Be(0, "[CircuitBreaker] with fallback, steady state");
+    public async Task CircuitBreakerWithFallback_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(CircuitBreakerWithFallback).ConfigureAwait(true)).Should().Be(BoxCircuitBreakerOrRateLimit, "[CircuitBreaker] with fallback, completed after the call");
 
     [OptimizedBuildFact]
-    public async Task RateLimit_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(RateLimit).ConfigureAwait(true)).Should().Be(0, "[RateLimit] steady state");
+    public async Task RateLimit_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(RateLimit).ConfigureAwait(true)).Should().Be(BoxCircuitBreakerOrRateLimit, "[RateLimit] completed after the call");
 
     [OptimizedBuildFact]
-    public async Task RetryRateLimitAndCircuitBreaker_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(NoTimeoutPolicies).ConfigureAwait(true)).Should().Be(0, "[Retry] [RateLimit] [CircuitBreaker] steady state");
+    public async Task RetryRateLimitAndCircuitBreaker_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(NoTimeoutPolicies).ConfigureAwait(true)).Should().Be(BoxRetry, "[Retry] [RateLimit] [CircuitBreaker] completed after the call");
 
     [OptimizedBuildFact]
-    public async Task Timeout_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(Timeout).ConfigureAwait(true)).Should().Be(0, "[Timeout] steady state");
+    public async Task Timeout_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(Timeout).ConfigureAwait(true)).Should().Be(BoxTimeout, "[Timeout] completed after the call");
 
     [OptimizedBuildFact]
-    public async Task AllPolicies_CompletedAfterCall_AllocatesNothing() =>
-        (await BytesPerCompletedCall(AllPolicies).ConfigureAwait(true)).Should().Be(0, "[Retry] [Timeout] [RateLimit] [CircuitBreaker] steady state");
+    public async Task AllPolicies_CompletedAfterCall() =>
+        (await BytesPerCompletedCall(AllPolicies).ConfigureAwait(true)).Should().Be(BoxAllPolicies, "[Retry] [Timeout] [RateLimit] [CircuitBreaker] completed after the call");
 }

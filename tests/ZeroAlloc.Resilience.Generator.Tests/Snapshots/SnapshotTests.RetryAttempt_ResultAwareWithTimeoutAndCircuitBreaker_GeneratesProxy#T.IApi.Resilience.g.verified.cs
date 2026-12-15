@@ -34,7 +34,6 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         _circuitBreaker = (policies.CircuitBreaker ?? throw new global::System.ArgumentException("ApiResiliencePolicies.CircuitBreaker is null.", nameof(policies)));
     }
 
-    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<global::ZeroAlloc.Results.Result<string, global::T.HttpError>> GetAsync(int? retryCount, global::System.Threading.CancellationToken ct)
     {
         if (!_circuitBreaker.CanExecute())
@@ -107,7 +106,6 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         }
     }
 
-    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<global::ZeroAlloc.Results.Result<string, global::T.HttpError>> FallbackAsync(int? retryCount, global::System.Threading.CancellationToken ct)
     {
         if (!_circuitBreaker.CanExecute())

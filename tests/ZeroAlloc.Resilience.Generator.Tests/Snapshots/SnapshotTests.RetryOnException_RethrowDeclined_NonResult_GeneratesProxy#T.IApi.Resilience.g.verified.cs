@@ -27,7 +27,6 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         _retry = (policies.Retry ?? throw new global::System.ArgumentException("ApiResiliencePolicies.Retry is null.", nameof(policies)));
     }
 
-    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<string> GetAsync(string id, global::System.Threading.CancellationToken ct)
     {
         global::System.Exception? __lastEx = null;
