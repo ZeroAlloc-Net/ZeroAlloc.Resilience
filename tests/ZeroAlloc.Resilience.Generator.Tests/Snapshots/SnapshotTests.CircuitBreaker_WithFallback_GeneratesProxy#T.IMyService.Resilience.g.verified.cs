@@ -27,6 +27,7 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
         _circuitBreaker = (policies.CircuitBreaker ?? throw new global::System.ArgumentException("MyServiceResiliencePolicies.CircuitBreaker is null.", nameof(policies)));
     }
 
+    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<string> FetchAsync(string id, global::System.Threading.CancellationToken ct)
     {
         if (!_circuitBreaker.CanExecute())
@@ -51,6 +52,7 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
         }
     }
 
+    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<string> FetchFallback(string id, global::System.Threading.CancellationToken ct)
     {
         if (!_circuitBreaker.CanExecute())

@@ -63,6 +63,8 @@ internal static class ResilienceWriter
         sb.AppendLine($"    private readonly {model.InterfaceFqn} _inner;");
         foreach (var slot in used)
             sb.AppendLine($"    private readonly {slot.TypeFqn} {slot.FieldName};");
+        if (model.Methods.Any(m => m.Timeout is not null))
+            sb.AppendLine($"    private global::System.Threading.CancellationTokenSource? {PooledTotalCts};");
         sb.AppendLine();
 
         // The constructor copies each slot, so changing the policies afterwards only affects
@@ -105,6 +107,7 @@ internal static class ResilienceWriter
         var asyncKw = method.IsAsync ? "async " : "";
         if (method.ExplicitImplementations.Length == 0)
         {
+            WritePooledBuilder(sb, method);
             sb.AppendLine(MethodHeader(method.ExplicitInterface, method.HidesObjectMember, asyncKw, method.ReturnTypeFqn, method.Name,
                 method.TypeParameterList, method.ParameterList, method.ConstraintClauses, method.ExplicitConstraintClauses));
             WriteMethodBody(sb, method);
@@ -129,10 +132,30 @@ internal static class ResilienceWriter
         }
 
         var parameters = method.ParameterList.Length == 0 ? "" : ", " + method.ParameterList;
+        WritePooledBuilder(sb, method);
         sb.AppendLine($"    private {asyncKw}{method.ReturnTypeFqn} __{method.HelperName}_Resilient{method.TypeParameterList}(int __declaration{parameters}){method.ConstraintClauses}");
         WriteMethodBody(sb, method);
 
         WriteInnerDispatch(sb, method, declarations);
+    }
+
+    // An async ValueTask or ValueTask<T> method gets a pooled state-machine box. When the inner
+    // call is still pending, the proxy's async state machine is boxed on the heap for every call;
+    // the pooling builder reuses that box once the consumer has read the result. A ValueTask may
+    // be awaited once, and the pooled box relies on it. The attribute names the unbound builder,
+    // so it works for generic methods too. Task methods keep Task's own builder, which has no
+    // pooled variant.
+    private static void WritePooledBuilder(StringBuilder sb, MethodModel method)
+    {
+        if (!method.IsAsync) return;
+
+        const string valueTask = "global::System.Threading.Tasks.ValueTask";
+        const string builder = "global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder";
+        var returnType = method.ReturnTypeFqn;
+        if (string.Equals(returnType, valueTask, System.StringComparison.Ordinal))
+            sb.AppendLine($"    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof({builder}))]");
+        else if (returnType.StartsWith(valueTask + "<", System.StringComparison.Ordinal))
+            sb.AppendLine($"    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof({builder}<>))]");
     }
 
     // The inner call for one declaration of a collapsed member, through that declaration's own
@@ -349,6 +372,9 @@ internal static class ResilienceWriter
             WriteSingleCall(sb, method, hasTotalTimeout);
         }
 
+        if (hasTotalTimeout)
+            WriteTotalTimeoutRelease(sb);
+
         sb.AppendLine("    }");
         sb.AppendLine();
     }
@@ -390,15 +416,44 @@ internal static class ResilienceWriter
         sb.AppendLine();
     }
 
-    // The total-timeout source, linked to the caller's token when the method has one.
+    // The one spare total-timeout source a proxy keeps between calls.
+    private const string PooledTotalCts = "__pooledTotalCts";
+
+    // The total-timeout source. A caller token that can never be cancelled, and a method without
+    // a token, have nothing to link to, so the call takes the proxy's spare source, or makes one,
+    // and WriteTotalTimeoutRelease hands it back. A linked source cannot be reused, so a caller
+    // token that can be cancelled gets a new linked source per call.
     private static void WriteTotalTimeoutSource(StringBuilder sb, MethodModel method)
     {
-        if (method.CancellationTokenParamName is not null)
-            sb.AppendLine($"        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource({method.CancellationTokenParamName});");
+        const string source = "global::System.Threading.CancellationTokenSource";
+        var rent = $"global::System.Threading.Interlocked.Exchange(ref {PooledTotalCts}, null) ?? new {source}()";
+        if (method.CancellationTokenParamName is { } token)
+        {
+            sb.AppendLine($"        var __pooled = !{token}.CanBeCanceled;");
+            sb.AppendLine($"        var __totalCts = __pooled ? ({rent}) : {source}.CreateLinkedTokenSource({token});");
+        }
         else
-            sb.AppendLine("        using var __totalCts = new global::System.Threading.CancellationTokenSource();");
+        {
+            sb.AppendLine("        const bool __pooled = true;");
+            sb.AppendLine($"        var __totalCts = {rent};");
+        }
         sb.AppendLine($"        __totalCts.CancelAfter({method.TimeoutSlot!.FieldName}.TotalMs);");
-        sb.AppendLine();
+        sb.AppendLine("        try");
+        sb.AppendLine("        {");
+    }
+
+    // A pooled source goes back only when TryReset succeeds, which it does not once the timeout
+    // has fired or the source was cancelled: such a source is disposed, never reused. A second
+    // call that returns while the spare slot is taken disposes its source too.
+    private static void WriteTotalTimeoutRelease(StringBuilder sb)
+    {
+        sb.AppendLine("        }");
+        sb.AppendLine("        finally");
+        sb.AppendLine("        {");
+        sb.AppendLine($"            if (!(__pooled && __totalCts.TryReset()");
+        sb.AppendLine($"                && global::System.Threading.Interlocked.CompareExchange(ref {PooledTotalCts}, __totalCts, null) is null))");
+        sb.AppendLine("                __totalCts.Dispose();");
+        sb.AppendLine("        }");
     }
 
     private static void WriteRetryLoop(StringBuilder sb, MethodModel method, bool hasTotalTimeout)

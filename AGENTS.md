@@ -97,11 +97,15 @@ solution and fails when a packed DLL references Roslyn above 5.0.0.
   against 5.0.0; the `sdk10-consumer` job keeps `CS9057` a warning for that reason. Tracked in
   ZeroAlloc-Net/.github#77.
 
-- Allocation budget: the happy path of `[Retry]`, `[CircuitBreaker]`, `[RateLimit]` and the policy
-  stack without `[Timeout]` is exactly 0 B, asserted in `tests/ZeroAlloc.Resilience.Tests/HappyPathAllocationTests.cs`.
-  Timeouts are the documented exception: `[Timeout]` creates one linked `CancellationTokenSource` per
-  call, and `[Retry(PerAttemptTimeoutMs = ...)]` one per attempt (`docs/core-concepts/retry.md`). The
-  allocation tests cover neither; do not claim 0 B for a timeout path.
+- Allocation budget: the happy path of `[Retry]`, `[CircuitBreaker]`, `[RateLimit]`, `[Timeout]` and the
+  whole policy stack is exactly 0 B, asserted in `tests/ZeroAlloc.Resilience.Tests/HappyPathAllocationTests.cs`,
+  when the caller's token cannot be cancelled: the proxy reuses one `CancellationTokenSource`, returned
+  only when `TryReset` succeeds. A token that can be cancelled needs a linked source, 160 B per `[Timeout]`
+  call, and `[Retry(PerAttemptTimeoutMs = ...)]` one per attempt (`docs/core-concepts/retry.md`); the
+  allocation tests cover the first, not the second, so do not claim 0 B for a per-attempt timeout.
+  `PendingAllocationTests` covers an inner call that is still pending when the proxy returns, and
+  `FailurePathAllocationTests` the rejection and retry-failure paths. Generated `ValueTask` methods use
+  `PoolingAsyncValueTaskMethodBuilder`, so a returned `ValueTask` is single-use.
 - This repo's benchmark project targets `net10.0` only, unlike the org rule of targeting every LTS
   framework. It compares against Polly.Core, so published ratios come from that one runtime.
 - The AOT smoke targets `net11.0` and makes `IL2026`, `IL2067`, `IL2075`, `IL2091`, `IL3050` and `IL3051`

@@ -24,6 +24,7 @@ internal sealed class IExternalServiceResilienceProxy : global::T.IExternalServi
     private readonly global::ZeroAlloc.Resilience.TimeoutPolicy _timeout;
     private readonly global::ZeroAlloc.Resilience.RateLimiter _rateLimiter;
     private readonly global::ZeroAlloc.Resilience.CircuitBreakerPolicy _circuitBreaker;
+    private global::System.Threading.CancellationTokenSource? __pooledTotalCts;
 
     public IExternalServiceResilienceProxy(global::T.IExternalService inner, ExternalServiceResiliencePolicies policies)
     {
@@ -36,6 +37,7 @@ internal sealed class IExternalServiceResilienceProxy : global::T.IExternalServi
         _circuitBreaker = (policies.CircuitBreaker ?? throw new global::System.ArgumentException("ExternalServiceResiliencePolicies.CircuitBreaker is null.", nameof(policies)));
     }
 
+    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<string> FetchAsync(string id, global::System.Threading.CancellationToken ct)
     {
         if (!_rateLimiter.TryAcquire())
@@ -46,9 +48,11 @@ internal sealed class IExternalServiceResilienceProxy : global::T.IExternalServi
             throw new global::ZeroAlloc.Resilience.ResilienceException(global::ZeroAlloc.Resilience.ResiliencePolicy.CircuitBreaker, "Circuit breaker is open.");
         }
 
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_timeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         for (int __attempt = 0; __attempt < _retry.MaxAttempts; __attempt++)
         {
@@ -88,8 +92,16 @@ internal sealed class IExternalServiceResilienceProxy : global::T.IExternalServi
         }
         // All attempts exhausted
         throw new global::ZeroAlloc.Resilience.ResilienceException((__totalCts.IsCancellationRequested ? global::ZeroAlloc.Resilience.ResiliencePolicy.Timeout : global::ZeroAlloc.Resilience.ResiliencePolicy.Retry), (__totalCts.IsCancellationRequested ? "Total timeout elapsed." : "All retry attempts failed."), __lastEx);
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
+    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<string> FetchFallback(string id, global::System.Threading.CancellationToken ct)
     {
         if (!_rateLimiter.TryAcquire())
@@ -100,9 +112,11 @@ internal sealed class IExternalServiceResilienceProxy : global::T.IExternalServi
             throw new global::ZeroAlloc.Resilience.ResilienceException(global::ZeroAlloc.Resilience.ResiliencePolicy.CircuitBreaker, "Circuit breaker is open.");
         }
 
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_timeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         for (int __attempt = 0; __attempt < _retry.MaxAttempts; __attempt++)
         {
@@ -142,6 +156,13 @@ internal sealed class IExternalServiceResilienceProxy : global::T.IExternalServi
         }
         // All attempts exhausted
         throw new global::ZeroAlloc.Resilience.ResilienceException((__totalCts.IsCancellationRequested ? global::ZeroAlloc.Resilience.ResiliencePolicy.Timeout : global::ZeroAlloc.Resilience.ResiliencePolicy.Retry), (__totalCts.IsCancellationRequested ? "Total timeout elapsed." : "All retry attempts failed."), __lastEx);
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
 }

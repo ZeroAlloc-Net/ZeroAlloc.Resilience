@@ -22,6 +22,7 @@ internal sealed class IApiResilienceProxy : global::T.IApi
     private readonly global::ZeroAlloc.Resilience.RetryPolicy _retry;
     private readonly global::ZeroAlloc.Resilience.TimeoutPolicy _timeout;
     private readonly global::ZeroAlloc.Resilience.CircuitBreakerPolicy _circuitBreaker;
+    private global::System.Threading.CancellationTokenSource? __pooledTotalCts;
 
     public IApiResilienceProxy(global::T.IApi inner, ApiResiliencePolicies policies)
     {
@@ -33,6 +34,7 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         _circuitBreaker = (policies.CircuitBreaker ?? throw new global::System.ArgumentException("ApiResiliencePolicies.CircuitBreaker is null.", nameof(policies)));
     }
 
+    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<global::ZeroAlloc.Results.Result<string, global::T.HttpError>> GetAsync(int? retryCount, global::System.Threading.CancellationToken ct)
     {
         if (!_circuitBreaker.CanExecute())
@@ -40,9 +42,11 @@ internal sealed class IApiResilienceProxy : global::T.IApi
             return await _inner.FallbackAsync(default(int?), ct).ConfigureAwait(false);
         }
 
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_timeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         global::ZeroAlloc.Results.Result<string, global::T.HttpError> __lastResult = default;
         bool __lastWasResult = false;
@@ -94,8 +98,16 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         // All attempts exhausted, or a failure that is not retried
         if (__lastWasResult) return __lastResult;
         throw new global::ZeroAlloc.Resilience.ResilienceException((__totalCts.IsCancellationRequested ? global::ZeroAlloc.Resilience.ResiliencePolicy.Timeout : global::ZeroAlloc.Resilience.ResiliencePolicy.Retry), (__totalCts.IsCancellationRequested ? "Total timeout elapsed." : "All retry attempts failed."), __lastEx);
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
+    [global::System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(global::System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async global::System.Threading.Tasks.ValueTask<global::ZeroAlloc.Results.Result<string, global::T.HttpError>> FallbackAsync(int? retryCount, global::System.Threading.CancellationToken ct)
     {
         if (!_circuitBreaker.CanExecute())
@@ -103,9 +115,11 @@ internal sealed class IApiResilienceProxy : global::T.IApi
             return await _inner.FallbackAsync(retryCount, ct).ConfigureAwait(false);
         }
 
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_timeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         global::ZeroAlloc.Results.Result<string, global::T.HttpError> __lastResult = default;
         bool __lastWasResult = false;
@@ -157,6 +171,13 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         // All attempts exhausted, or a failure that is not retried
         if (__lastWasResult) return __lastResult;
         throw new global::ZeroAlloc.Resilience.ResilienceException((__totalCts.IsCancellationRequested ? global::ZeroAlloc.Resilience.ResiliencePolicy.Timeout : global::ZeroAlloc.Resilience.ResiliencePolicy.Retry), (__totalCts.IsCancellationRequested ? "Total timeout elapsed." : "All retry attempts failed."), __lastEx);
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
 }
