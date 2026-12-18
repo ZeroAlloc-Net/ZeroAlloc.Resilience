@@ -11,7 +11,7 @@ Retry, timeout, rate limiting and circuit breaking for .NET, declared as attribu
 
 ## Why ZeroAlloc.Resilience
 
-- **0 B per successful call** through `[Retry]` and `[CircuitBreaker]`, asserted by tests on every run. Polly v8 allocates a 64 B `ResilienceContext` per call.
+- **0 B per successful call** through `[Retry]`, `[CircuitBreaker]`, `[RateLimit]` and `[Timeout]`, asserted by tests on every run; the one exception is a `[Timeout]` call whose `CancellationToken` can be cancelled, which needs a linked source. Polly v8 allocates a 64 B `ResilienceContext` per call.
 - **20× and 23× faster than Polly v8** on the retry and circuit-breaker happy paths, and 7.7× faster with all four policies stacked, measured in the same run.
 - **Works under NativeAOT and trimming.** The proxy is plain generated code with no reflection, published as a NativeAOT app in CI.
 - **Mistakes surface at compile time.** A misspelled fallback, an invalid attribute value or a timeout on a method without a `CancellationToken` is a compiler diagnostic.
@@ -80,9 +80,9 @@ Against Polly.Core 8.8.0 on .NET 10.0.13, measured 2026-10-21. Allocations are e
 |---|---:|---:|---:|
 | Retry, happy path | **20.0× faster** | 64 B | **0 B** |
 | CircuitBreaker, closed | **23.3× faster** | 64 B | **0 B** |
-| All-policies stacked, happy path | **7.7× faster** | 104 B | 144 B |
+| All-policies stacked, happy path | **7.7× faster** | 104 B | **0 B** § |
 
-With all policies stacked, the 144 B is the linked `CancellationTokenSource` and timer that `[Timeout]` needs; without `[Timeout]` the proxy allocates nothing. Polly walks a delegate chain per call; ZA emits one method with the policy checks inline. Failure paths, an open circuit and the full method: [docs/performance.md](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/blob/main/docs/performance.md).
+§ The timings and the Polly column are the 2026-10-21 capture, which allocated 144 B here, the `CancellationTokenSource` and timer of `[Timeout]`. The proxy now reuses that source when the token cannot be cancelled, and `HappyPathAllocationTests` asserts 0 B; a token that can be cancelled still costs 160 B. Polly walks a delegate chain per call; ZA emits one method with the policy checks inline. Failure paths, an open circuit and the full method: [docs/performance.md](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/blob/main/docs/performance.md).
 
 ## Learn more
 

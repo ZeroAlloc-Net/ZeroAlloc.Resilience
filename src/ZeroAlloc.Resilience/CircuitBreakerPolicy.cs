@@ -68,7 +68,7 @@ public sealed class CircuitBreakerPolicy : IDisposable
             var count = Interlocked.Increment(ref _probeSuccessCount);
             if (count >= _halfOpenProbes)
             {
-                Interlocked.Exchange(ref _failureCount, 0);
+                ResetFailureCount();
                 Interlocked.Exchange(ref _probeSuccessCount, 0);
                 CancelProbe();
                 _fsm.TryFire(CircuitBreakerTrigger.Success);
@@ -76,8 +76,17 @@ public sealed class CircuitBreakerPolicy : IDisposable
         }
         else
         {
-            Interlocked.Exchange(ref _failureCount, 0);
+            ResetFailureCount();
         }
+    }
+
+    // A success in Closed state is the common call. The count is usually 0 already, and a plain
+    // read leaves the cache line shared between threads where an Interlocked write would take it
+    // exclusive on every call.
+    private void ResetFailureCount()
+    {
+        if (Volatile.Read(ref _failureCount) != 0)
+            Interlocked.Exchange(ref _failureCount, 0);
     }
 
     /// <summary>Call after an inner invocation that threw.</summary>

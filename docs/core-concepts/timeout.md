@@ -86,9 +86,11 @@ ValueTask<string> LegacyCallAsync(string id, CancellationToken ct);
 
 ## Allocation note
 
-Each call to a timeout-configured method allocates one `CancellationTokenSource` (the linked source) and the timer its `CancelAfter` starts: 144 B per call on .NET 10. This is unavoidable — `CancellationTokenSource` is a heap object. For non-timeout methods, no allocation occurs on the happy path.
+A call whose `CancellationToken` can never be cancelled, `CancellationToken.None` or `default`, allocates nothing: the proxy keeps one `CancellationTokenSource` and re-arms it for the next call. The source goes back only when `TryReset` succeeds, which it does not once the timeout has fired, so a source that timed out is disposed and never reused.
 
-If you need zero allocation even for timeout paths, consider managing the `CancellationTokenSource` externally and passing a pre-cancelled token; or remove `[Timeout]` and rely on the caller to supply a pre-deadlined token.
+A token that can be cancelled needs a source linked to it, and a linked source cannot be reused. Each such call allocates that source, its `CancelAfter` timer and the registration on the caller's token: 160 B per call on .NET 10. A method without a `CancellationToken` parameter uses the reused source too. `HappyPathAllocationTests` asserts both figures.
+
+The reused source is shared by the calls of one proxy, one at a time: a call that finds it taken makes its own. The `CancellationToken` an inner method receives is therefore the source's token, valid for the length of the call. An inner method that keeps that token past the call, in a background task for example, would see it reset and armed for a later call; keep a copy of the caller's own token for that.
 
 ---
 

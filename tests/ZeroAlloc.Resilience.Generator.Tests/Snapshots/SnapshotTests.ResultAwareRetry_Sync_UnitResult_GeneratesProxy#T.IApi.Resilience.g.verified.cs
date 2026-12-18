@@ -22,6 +22,7 @@ internal sealed class IApiResilienceProxy : global::T.IApi
     private readonly global::ZeroAlloc.Resilience.RetryPolicy _retry;
     private readonly global::ZeroAlloc.Resilience.CircuitBreakerPolicy _circuitBreaker;
     private readonly global::ZeroAlloc.Resilience.TimeoutPolicy _sendTimeout;
+    private global::System.Threading.CancellationTokenSource? __pooledTotalCts;
 
     public IApiResilienceProxy(global::T.IApi inner, ApiResiliencePolicies policies)
     {
@@ -40,9 +41,11 @@ internal sealed class IApiResilienceProxy : global::T.IApi
             throw new global::ZeroAlloc.Resilience.ResilienceException(global::ZeroAlloc.Resilience.ResiliencePolicy.CircuitBreaker, "Circuit breaker is open.");
         }
 
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_sendTimeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         global::ZeroAlloc.Results.UnitResult<global::T.HttpError> __lastResult = default;
         bool __lastWasResult = false;
@@ -95,6 +98,13 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         // All attempts exhausted, or a failure that is not retried
         if (__lastWasResult) return __lastResult;
         throw new global::ZeroAlloc.Resilience.ResilienceException((__totalCts.IsCancellationRequested ? global::ZeroAlloc.Resilience.ResiliencePolicy.Timeout : global::ZeroAlloc.Resilience.ResiliencePolicy.Retry), (__totalCts.IsCancellationRequested ? "Total timeout elapsed." : "All retry attempts failed."), __lastEx);
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
     public global::ZeroAlloc.Results.Result<int, global::T.HttpError> Count()

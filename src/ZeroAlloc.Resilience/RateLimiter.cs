@@ -14,6 +14,8 @@ public sealed class RateLimiter
     private readonly int _maxPerSecond;
     private readonly long _burstSize;
     private readonly TimeProvider _timeProvider;
+    private readonly long _timestampFrequency;
+    private readonly long _minRefillTicks;
 
     /// <summary>The configured scope for this limiter.</summary>
     public RateLimitScope Scope { get; }
@@ -52,7 +54,21 @@ public sealed class RateLimiter
         _burstSize = burstSize;
         Scope = scope;
         _tokens = burstSize;
+        _timestampFrequency = _timeProvider.TimestampFrequency;
+        _minRefillTicks = MinTicksForOneToken(maxPerSecond, _timestampFrequency);
         _lastRefillTimestamp = _timeProvider.GetTimestamp();
+    }
+
+    // The fewest timestamp ticks that can add one token, so Refill can leave before it divides
+    // when less time than that has passed. Refill adds a token once the whole elapsed
+    // milliseconds times maxPerSecond reach 1,000. That takes ceil(1000 / maxPerSecond) whole
+    // milliseconds, which is ceil(that * frequency / 1000) ticks: the same threshold, in ticks.
+    // A limiter that adds no tokens never refills.
+    private static long MinTicksForOneToken(int maxPerSecond, long frequency)
+    {
+        if (maxPerSecond <= 0) return long.MaxValue;
+        var minMs = (1_000L + maxPerSecond - 1) / maxPerSecond;
+        return (minMs * frequency + 999L) / 1_000L;
     }
 
     /// <summary>Attempts to consume one token. Returns <c>false</c> if the bucket is empty.</summary>
@@ -82,10 +98,14 @@ public sealed class RateLimiter
     {
         var now = _timeProvider.GetTimestamp();
         var last = Volatile.Read(ref _lastRefillTimestamp);
+        // Less time than one token takes: nothing to add, and no divide or CAS to pay for. A
+        // timestamp that went backwards lands here too. _lastRefillTimestamp stays as it is, so
+        // time that is too short for one token accumulates instead of being discarded.
+        if (now - last < _minRefillTicks) return;
+
         // Timestamps are in TimestampFrequency units, so convert to milliseconds before the
-        // token maths. Leaving _lastRefillTimestamp untouched when this rounds down to zero is
-        // deliberate: sub-millisecond elapsed time accumulates instead of being discarded.
-        var elapsedMs = (now - last) * 1_000L / _timeProvider.TimestampFrequency;
+        // token maths.
+        var elapsedMs = (now - last) * 1_000L / _timestampFrequency;
         if (elapsedMs <= 0) return;
 
         var toAdd = elapsedMs * _maxPerSecond / 1_000L;
@@ -100,6 +120,7 @@ public sealed class RateLimiter
         {
             current = Volatile.Read(ref _tokens);
             next = Math.Min(current + toAdd, _burstSize);
+            if (next == current) return;
         }
         while (Interlocked.CompareExchange(ref _tokens, next, current) != current);
     }

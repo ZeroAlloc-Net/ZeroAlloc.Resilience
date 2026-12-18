@@ -6,8 +6,10 @@ using ZeroAlloc.TestHelpers;
 
 namespace ZeroAlloc.Resilience.Tests;
 
-// The happy path of every generated proxy allocates nothing, except that [Timeout] creates one
-// linked CancellationTokenSource per call, as docs/performance.md and the timeout guide document.
+// The happy path of every generated proxy allocates nothing. With [Timeout] that holds when the
+// caller's token cannot be cancelled: the proxy reuses one CancellationTokenSource. A token that
+// can be cancelled needs a new linked source per call, as docs/performance.md and the timeout
+// guide document.
 // Ceilings are int.MaxValue so no policy trips however many calls the measurement makes.
 
 [Retry(MaxAttempts = 3, BackoffMs = 1)]
@@ -70,10 +72,11 @@ public class HappyPathAllocationTests
 {
     private const int Iterations = 1_000;
 
-    // One linked CancellationTokenSource plus the timer CancelAfter registers, measured at 144 B
-    // on .NET 10 x64. This is the per-call cost docs/performance.md documents for [Timeout]. The
-    // tests assert it exactly, so a change that shrinks it fails too and the figure gets updated.
-    private const long TimeoutBytesPerCall = 144;
+    // One linked CancellationTokenSource, the timer CancelAfter registers and the registration on
+    // the caller's token, measured at 160 B on .NET 10 x64. This is the per-call cost docs/performance.md documents for [Timeout] with a
+    // caller token that can be cancelled. The tests assert it exactly, so a change that shrinks it
+    // fails too and the figure gets updated.
+    private const long LinkedTimeoutBytesPerCall = 160;
 
     private static readonly AllocSucceedsImpl Inner = new();
 
@@ -113,17 +116,35 @@ public class HappyPathAllocationTests
     }
 
     [OptimizedBuildFact]
-    public void Timeout_HappyPath_AllocatesOnlyTheCancellationTokenSource()
+    public void Timeout_HappyPath_AllocatesNothing()
     {
         var proxy = new IAllocTimeoutServiceResilienceProxy(Inner, new AllocTimeoutServiceResiliencePolicies());
-        BytesPerCall(() => proxy.GetAsync("x", CancellationToken.None)).Should().Be(TimeoutBytesPerCall);
+        AssertAllocatesNothing(() => proxy.GetAsync("x", CancellationToken.None), "[Timeout] token that cannot be cancelled");
     }
 
     [OptimizedBuildFact]
-    public void AllPolicies_HappyPath_AllocatesOnlyTheTimeoutCancellationTokenSource()
+    public void AllPolicies_HappyPath_AllocatesNothing()
     {
         var proxy = new IAllocAllPoliciesServiceResilienceProxy(Inner, new AllocAllPoliciesServiceResiliencePolicies());
-        BytesPerCall(() => proxy.GetAsync("x", CancellationToken.None)).Should().Be(TimeoutBytesPerCall);
+        AssertAllocatesNothing(() => proxy.GetAsync("x", CancellationToken.None), "[Retry] [Timeout] [RateLimit] [CircuitBreaker] token that cannot be cancelled");
+    }
+
+    [OptimizedBuildFact]
+    public void Timeout_HappyPath_CancellableToken_AllocatesOnlyTheLinkedCancellationTokenSource()
+    {
+        using var caller = new CancellationTokenSource();
+        var token = caller.Token;
+        var proxy = new IAllocTimeoutServiceResilienceProxy(Inner, new AllocTimeoutServiceResiliencePolicies());
+        BytesPerCall(() => proxy.GetAsync("x", token)).Should().Be(LinkedTimeoutBytesPerCall);
+    }
+
+    [OptimizedBuildFact]
+    public void AllPolicies_HappyPath_CancellableToken_AllocatesOnlyTheLinkedCancellationTokenSource()
+    {
+        using var caller = new CancellationTokenSource();
+        var token = caller.Token;
+        var proxy = new IAllocAllPoliciesServiceResilienceProxy(Inner, new AllocAllPoliciesServiceResiliencePolicies());
+        BytesPerCall(() => proxy.GetAsync("x", token)).Should().Be(LinkedTimeoutBytesPerCall);
     }
 
     // The whole proxy call, measured with AllocationGate: it settles the heap, warms up, and
