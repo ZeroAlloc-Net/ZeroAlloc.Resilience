@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # Performance
 
-ZeroAlloc.Resilience is designed so that the proxy adds **zero heap allocation** on the happy path, `[Timeout]` included whenever the caller's token cannot be cancelled (see [Allocation gates](#allocation-gates)). All benchmarks are measured with [BenchmarkDotNet](https://benchmarkdotnet.org/) (.NET 10, Release mode, `[MemoryDiagnoser]`).
+ZeroAlloc.Resilience is designed so that the proxy adds **zero heap allocation** on the happy path of a warmed, sequential call whose inner call completes synchronously and that has no per-attempt timeout, `[Timeout]` included whenever the caller's token cannot be cancelled. Every 0 B on this page holds under those conditions (see [Allocation gates](#allocation-gates)). All benchmarks are measured with [BenchmarkDotNet](https://benchmarkdotnet.org/) (.NET 10, Release mode, `[MemoryDiagnoser]`).
 
 ## Head-to-head vs Polly v8
 
@@ -27,7 +27,7 @@ _Last refreshed: 2026-10-21. Polly.Core 8.8.0, BenchmarkDotNet 0.15.8, .NET 10.0
 
 † These two rows need a per-iteration reset, so BenchmarkDotNet ran them as a separate job with one invocation per iteration; the comparison divides their means from the same run.
 
-‖ Since that capture the proxy reuses one `CancellationTokenSource` per proxy when the caller's token cannot be cancelled, so the row allocates 0 B, asserted by `HappyPathAllocationTests`. A token that can be cancelled needs a linked source and costs 160 B. The timing ratio is the earlier capture and is not re-measured here.
+‖ Since that capture the proxy reuses one `CancellationTokenSource` per proxy when the caller's token cannot be cancelled, so the row allocates 0 B for warmed, sequential calls that complete synchronously, asserted by `HappyPathAllocationTests`. A token that can be cancelled needs a linked source and costs 160 B. The timing ratio is the earlier capture and is not re-measured here.
 
 ¶ These four rows wait on `Task.Delay`, so their timers and continuations allocate on other threads, and BenchmarkDotNet's figure moved between runs: the previous capture reported 7,904 B and 6,008 B for the all-policies pair, and this run 4,464 B for Polly's. They were re-measured with the precise process-wide counter, `GC.GetTotalAllocatedBytes(true)`, over 100 calls each after warm-up, and the table shows those figures.
 
@@ -57,7 +57,7 @@ Measured in the same session as the Polly comparison, in one BenchmarkDotNet run
 | RateLimit proxy — exhausted (fast-reject) | 321 | 277–347 | 912 B § |
 | Retry proxy — 2 failures then success | ‡ | | 952 B ‡ |
 
-† The timing is the earlier capture, in which this row allocated 144 B: the `CancellationTokenSource` created by `[Timeout]` plus the timer its `CancelAfter` starts. The proxy now reuses that source for a token that cannot be cancelled, and `HappyPathAllocationTests` asserts 0 B on every test run; a token that can be cancelled still allocates 160 B.
+† The timing is the earlier capture, in which this row allocated 144 B: the `CancellationTokenSource` created by `[Timeout]` plus the timer its `CancelAfter` starts. The proxy now reuses that source for a token that cannot be cancelled, and `HappyPathAllocationTests` asserts 0 B for warmed, sequential, synchronously completing calls on every test run; a token that can be cancelled still allocates 160 B.
 
 ‡ The 2-failure retry benchmark includes real `Task.Delay(backoff)` pauses (`BackoffMs = 1`), two Windows timer ticks of about 15.6 ms each, so its time measures the timer, not the proxy, and no ratio is given. The allocation includes the two exceptions the inner implementation throws, re-measured process-wide like the ¶ rows above.
 
@@ -87,14 +87,14 @@ The retry happy-path baseline is a few nanoseconds and BenchmarkDotNet flagged i
 
 The all-policies row allocates 0 B now, down from the 144 B of the earlier capture. Its time relative to the circuit breaker is about what the earlier table showed relative to the retry proxy (9.5), so the reuse of the timeout source removed the allocation without a visible change in time.
 
-**Eight threads** (`MultiThreadBenchmarks`; each figure is per call):
+**Eight threads** (`MultiThreadBenchmarks`; each figure is per call). These ratios come from an earlier version of the harness, which used `Parallel.For` and so ran at most eight workers, not necessarily eight; the harness now starts eight threads and has not been re-timed:
 
 | Benchmark | Ratio to circuit breaker closed | Launch range |
 |---|---:|---:|
 | Circuit breaker, closed, 8 threads | 1.00 | |
 | Rate limit, token available, 8 threads | 37.9 | 35.2–40.5 |
 
-No allocation figure is published for these rows. BenchmarkDotNet printed none, but the figure comes from the benchmark thread and `Parallel.For` runs the calls on worker threads, so it cannot show their allocations. The single-thread rows above and the gates in `HappyPathAllocationTests` carry the 0 B claim.
+No allocation figure is published for these rows. BenchmarkDotNet printed none, but the figure comes from the benchmark thread and `Parallel.For` ran the calls on worker threads, so it could not show their allocations. The single-thread rows above and the gates in `HappyPathAllocationTests` carry the 0 B claim.
 
 The benchmark's own direct-call baseline measured 0.08 ns per call, below what BenchmarkDotNet can resolve, so ratios to it are not published. The rate limiter is far more costly than the breaker under contention: its token bucket is a shared atomic that all eight threads update, while the closed breaker only reads. No before-and-after of R4 or R5 was run, so these rows show the current state, not the effect of those changes.
 
@@ -136,7 +136,7 @@ A call that has finished has given the `[Timeout]` source back, so it costs the 
 - **No boxing** — `CircuitBreakerFsm` and `RateLimiter` use `long` fields; enum values cast to/from `long` is a no-op at the CPU level.
 - **No closures, no delegates** — the proxy is a concrete class with a concrete method. Nothing is captured.
 - **No LINQ on the hot path** — branching is compiled into `if` checks and a `for` loop. Values are read from `readonly` fields holding sealed policy objects; no allocation per call, and the per-attempt `CancellationTokenSource` is created only when a per-attempt timeout is set.
-- **A linked `CancellationTokenSource` is the only allocation on the happy path** — one per call when `[Timeout]` is configured and the caller's token can be cancelled. Every other happy path allocates nothing.
+- **A linked `CancellationTokenSource` is the only per-call allocation on a warmed, synchronously completing happy path** — one per call when `[Timeout]` is configured and the caller's token can be cancelled. Calls that are still pending, first or overlapping `[Timeout]` calls and per-attempt timeouts allocate as described above.
 
 ## Running the benchmarks yourself
 

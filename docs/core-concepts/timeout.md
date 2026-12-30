@@ -86,7 +86,7 @@ ValueTask<string> LegacyCallAsync(string id, CancellationToken ct);
 
 ## Allocation note
 
-A call whose `CancellationToken` can never be cancelled, `CancellationToken.None` or `default`, allocates nothing: the proxy keeps one `CancellationTokenSource` and re-arms it for the next call. The source goes back only when `TryReset` succeeds, which it does not once the timeout has fired, so a source that timed out is disposed and never reused.
+A warmed, sequential call whose `CancellationToken` can never be cancelled, `CancellationToken.None` or `default`, and whose inner call completes synchronously, allocates nothing when there is no per-attempt timeout: the proxy keeps one `CancellationTokenSource` and re-arms it for the next call. A first call, or one that overlaps another still holding the source, creates its own, and a pending call also boxes its state machine. The source goes back only when `TryReset` succeeds, which it does not once the timeout has fired, so a source that timed out is disposed and never reused.
 
 A token that can be cancelled needs a source linked to it, and a linked source cannot be reused. Each such call allocates that source, its `CancelAfter` timer and the registration on the caller's token: 160 B per call on .NET 10. A method without a `CancellationToken` parameter uses the reused source too. `HappyPathAllocationTests` asserts both figures.
 

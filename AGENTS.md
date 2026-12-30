@@ -97,8 +97,8 @@ solution and fails when a packed DLL references Roslyn above 5.0.0.
   against 5.0.0; the `sdk10-consumer` job keeps `CS9057` a warning for that reason. Tracked in
   ZeroAlloc-Net/.github#77.
 
-- Allocation budget: the happy path of `[Retry]`, `[CircuitBreaker]`, `[RateLimit]`, `[Timeout]` and the
-  whole policy stack is exactly 0 B, asserted in `tests/ZeroAlloc.Resilience.Tests/HappyPathAllocationTests.cs`,
+- Allocation budget: a warmed, sequential, synchronously completing happy path of `[Retry]`,
+  `[CircuitBreaker]`, `[RateLimit]`, `[Timeout]` and the whole policy stack is exactly 0 B, asserted in `tests/ZeroAlloc.Resilience.Tests/HappyPathAllocationTests.cs`,
   when the caller's token cannot be cancelled: the proxy reuses one `CancellationTokenSource`, returned
   only when `TryReset` succeeds. A token that can be cancelled needs a linked source, 160 B per `[Timeout]`
   call, and `[Retry(PerAttemptTimeoutMs = ...)]` one per attempt (`docs/core-concepts/retry.md`); the
