@@ -78,8 +78,18 @@ public class RateLimiterTests
         // The reference: the formula Refill used before it skipped anything.
         long Added(long ticks) => ticks * 1_000L / frequency * maxPerSecond / 1_000L;
 
-        var firstTick = 1L;
-        while (Added(firstTick) < 1) firstTick++;
+        // Added never decreases as ticks grow, so the first tick that adds a token is found by
+        // doubling an upper bound and then halving the interval.
+        var high = 1L;
+        while (Added(high) < 1) high *= 2;
+        var low = 1L;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (Added(middle) < 1) low = middle + 1;
+            else high = middle;
+        }
+        var firstTick = low;
 
         var clock = new TickClock(frequency);
         var limiter = new RateLimiter(maxPerSecond, burstSize: 1, RateLimitScope.Shared, clock);

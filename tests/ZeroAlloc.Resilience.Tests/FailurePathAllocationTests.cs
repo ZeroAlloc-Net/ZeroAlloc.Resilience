@@ -122,13 +122,20 @@ public class FailurePathAllocationTests
     // One rejected call: the proxy throws, the caller catches. A synchronous wait on the returned
     // ValueTask observes the exception on the calling thread, where the gate counts.
     private static long BytesPerRejectedCall(IAllocCircuitService proxy) =>
-        AllocationGate.MeasureBytesPerCall(Iterations, () => Reject(() => proxy.GetAsync("x", CancellationToken.None)));
+        BytesPerRejectedCall(() => proxy.GetAsync("x", CancellationToken.None));
 
     private static long BytesPerRejectedCall(IAllocRateLimitService proxy) =>
-        AllocationGate.MeasureBytesPerCall(Iterations, () => Reject(() => proxy.GetAsync("x", CancellationToken.None)));
+        BytesPerRejectedCall(() => proxy.GetAsync("x", CancellationToken.None));
 
     private static long BytesPerRejectedCall(IAllocAllPoliciesCbOpenService proxy) =>
-        AllocationGate.MeasureBytesPerCall(Iterations, () => Reject(() => proxy.GetAsync("x", CancellationToken.None)));
+        BytesPerRejectedCall(() => proxy.GetAsync("x", CancellationToken.None));
+
+    // Both delegates exist before the measurement, so only the rejected call is counted.
+    private static long BytesPerRejectedCall(Func<ValueTask<string>> call)
+    {
+        Action reject = () => Reject(call);
+        return AllocationGate.MeasureBytesPerCall(Iterations, reject);
+    }
 
     private static void Reject(Func<ValueTask<string>> call)
     {

@@ -138,9 +138,10 @@ public class HandWrittenBaselineBenchmarks
 
 // The same proxies called from eight threads at once. A shared Interlocked write, or a shared
 // counter every call touches, costs little on one thread and a cache-line transfer per call on
-// eight, so a single-thread run cannot show it. Time is per call over all threads; the
-// allocation column counts the Parallel.For overhead too, so read it as a smoke figure only and
-// take the allocation budgets from HappyPathAllocationTests.
+// eight, so a single-thread run cannot show it. Time is per call over all threads. Eight threads
+// are started in setup and released together by a barrier, so every invocation has all eight at
+// work and the harness creates nothing while it is measured. The allocation budgets come from
+// HappyPathAllocationTests.
 [MemoryDiagnoser]
 [HideColumns("Error", "StdDev", "Median", "RatioSD")]
 public class MultiThreadBenchmarks
@@ -152,6 +153,14 @@ public class MultiThreadBenchmarks
     private ICircuitService _breakerProxy = null!;
     private IRateLimitService _rateLimitProxy = null!;
 
+    private readonly Thread[] _workers = new Thread[Threads];
+    // The workers and the benchmark thread: one phase starts a batch, the next ends it.
+    private readonly Barrier _barrier = new(Threads + 1);
+    private Action _direct = null!;
+    private Action _breakerClosed = null!;
+    private Action _tokenAvailable = null!;
+    private Action? _batch;
+
     [GlobalSetup]
     public void Setup()
     {
@@ -160,19 +169,54 @@ public class MultiThreadBenchmarks
             _inner, new CircuitServiceResiliencePolicies { CircuitBreaker = new CircuitBreakerPolicy(5, 1_000, 1) });
         _rateLimitProxy = new IRateLimitServiceResilienceProxy(
             _inner, new RateLimitServiceResiliencePolicies { RateLimiter = new RateLimiter(int.MaxValue, int.MaxValue, RateLimitScope.Shared) });
+
+        _direct = () => { for (var i = 0; i < CallsPerThread; i++) _inner.GetAsync("x", CancellationToken.None).GetAwaiter().GetResult(); };
+        _breakerClosed = () => { for (var i = 0; i < CallsPerThread; i++) _breakerProxy.GetAsync("x", CancellationToken.None).GetAwaiter().GetResult(); };
+        _tokenAvailable = () => { for (var i = 0; i < CallsPerThread; i++) _rateLimitProxy.GetAsync("x", CancellationToken.None).GetAwaiter().GetResult(); };
+
+        for (var i = 0; i < _workers.Length; i++)
+        {
+            _workers[i] = new Thread(Work) { IsBackground = true };
+            _workers[i].Start();
+        }
+    }
+
+    [GlobalCleanup]
+    public void Cleanup()
+    {
+        _batch = null;
+        _barrier.SignalAndWait();
+        foreach (var worker in _workers)
+            worker.Join();
+        _barrier.Dispose();
+    }
+
+    private void Work()
+    {
+        while (true)
+        {
+            _barrier.SignalAndWait();
+            var batch = _batch;
+            if (batch is null)
+                return;
+            batch();
+            _barrier.SignalAndWait();
+        }
+    }
+
+    private void Run(Action batch)
+    {
+        _batch = batch;
+        _barrier.SignalAndWait();
+        _barrier.SignalAndWait();
     }
 
     [Benchmark(Baseline = true, OperationsPerInvoke = Threads * CallsPerThread, Description = "Direct call — 8 threads")]
-    public void Direct_8Threads() =>
-        Parallel.For(0, Threads, Parallel8, _ => { for (var i = 0; i < CallsPerThread; i++) _inner.GetAsync("x", CancellationToken.None).GetAwaiter().GetResult(); });
+    public void Direct_8Threads() => Run(_direct);
 
     [Benchmark(OperationsPerInvoke = Threads * CallsPerThread, Description = "CircuitBreaker proxy — Closed state, 8 threads")]
-    public void CircuitBreaker_Closed_8Threads() =>
-        Parallel.For(0, Threads, Parallel8, _ => { for (var i = 0; i < CallsPerThread; i++) _breakerProxy.GetAsync("x", CancellationToken.None).GetAwaiter().GetResult(); });
+    public void CircuitBreaker_Closed_8Threads() => Run(_breakerClosed);
 
     [Benchmark(OperationsPerInvoke = Threads * CallsPerThread, Description = "RateLimit proxy — token available, 8 threads")]
-    public void RateLimit_TokenAvailable_8Threads() =>
-        Parallel.For(0, Threads, Parallel8, _ => { for (var i = 0; i < CallsPerThread; i++) _rateLimitProxy.GetAsync("x", CancellationToken.None).GetAwaiter().GetResult(); });
-
-    private static readonly ParallelOptions Parallel8 = new() { MaxDegreeOfParallelism = Threads };
+    public void RateLimit_TokenAvailable_8Threads() => Run(_tokenAvailable);
 }

@@ -6,8 +6,9 @@ using ZeroAlloc.TestHelpers;
 
 namespace ZeroAlloc.Resilience.Tests;
 
-// The happy path of every generated proxy allocates nothing. With [Timeout] that holds when the
-// caller's token cannot be cancelled: the proxy reuses one CancellationTokenSource. A token that
+// A warmed, sequential call that completes synchronously, without a per-attempt timeout, allocates
+// nothing on the happy path of every generated proxy; pending calls are PendingAllocationTests'
+// subject. With [Timeout] that holds when the caller's token cannot be cancelled: the proxy reuses one CancellationTokenSource. A token that
 // can be cancelled needs a new linked source per call, as docs/performance.md and the timeout
 // guide document.
 // Ceilings are int.MaxValue so no policy trips however many calls the measurement makes.
