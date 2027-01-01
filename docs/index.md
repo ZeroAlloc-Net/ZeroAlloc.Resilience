@@ -77,3 +77,5 @@ services.AddExternalServiceResilience<ExternalServiceImpl>();
 | [ZR0013](diagnostics/ZR0013.md) | Warning | RethrowDeclined has no effect |
 | [ZR0014](diagnostics/ZR0014.md) | Error | Policy not supported on a stream method |
 | [ZR0015](diagnostics/ZR0015.md) | Warning | Policy not applied to a stream method |
+
+ZR0005 was never released. The ID is retired and will not be reused.

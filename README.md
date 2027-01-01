@@ -70,7 +70,7 @@ The first two calls throw, the proxy retries, and the caller only sees the resul
 - **Result-aware retry**: retry only the failures you call transient, and honour `Retry-After` hints.
 - **Per-method overrides** of the interface-level policies, for example one attempt for a non-idempotent POST.
 - **One-line DI registration** through a generated `Add{Service}Resilience<TImpl>()` extension.
-- **Compile-time diagnostics** ZR0001–ZR0015: [the full list](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/blob/main/docs/index.md#diagnostics). Every attribute property: [attribute reference](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/blob/main/docs/attributes.md).
+- **14 compile-time diagnostics**, ZR0001 to ZR0015; ZR0005 never shipped: [the full list](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/blob/main/docs/index.md#diagnostics). Every attribute property: [attribute reference](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/blob/main/docs/attributes.md).
 
 ## Performance
 
