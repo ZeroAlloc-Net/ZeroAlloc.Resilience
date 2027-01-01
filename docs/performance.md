@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # Performance
 
-ZeroAlloc.Resilience is designed so that the proxy adds **zero heap allocation** on the happy path of a warmed, sequential call whose inner call completes synchronously and that has no per-attempt timeout, `[Timeout]` included whenever the caller's token cannot be cancelled. Every 0 B on this page holds under those conditions (see [Allocation gates](#allocation-gates)). All benchmarks are measured with [BenchmarkDotNet](https://benchmarkdotnet.org/) (.NET 10, Release mode, `[MemoryDiagnoser]`).
+ZeroAlloc.Resilience is designed so that the proxy adds **zero heap allocation** on the happy path of a warmed, sequential call whose inner call completes synchronously and that has no per-attempt timeout, `[Timeout]` included whenever the caller's token cannot be cancelled. The tests assert it for methods that return `ValueTask<T>`; a `Task<T>` method also allocates the `Task<T>` it returns, unless the runtime has one cached for the result. Every 0 B on this page holds under those conditions (see [Allocation gates](#allocation-gates)). All benchmarks are measured with [BenchmarkDotNet](https://benchmarkdotnet.org/) (.NET 10, Release mode, `[MemoryDiagnoser]`).
 
 ## Head-to-head vs Polly v8
 
@@ -127,7 +127,7 @@ Every figure in this section is asserted exactly by a test on each run (.NET 10,
 | `[Timeout]` | 152 B | the 144 B source and timer |
 | All four | 192 B | the 144 B source and timer |
 
-A call that has finished has given the `[Timeout]` source back, so it costs the box alone. A call that is still pending holds the proxy's spare source, and the next call makes another. The gates are `PendingAllocationTests`.
+A sequential call whose token cannot be cancelled gives the `[Timeout]` source back when it finishes in time, so once finished it costs the box alone; that is the case the gates measure. A source is disposed instead when its timeout fired, when it is linked to a token that can be cancelled, or when another call has already put one back. A call that is still pending holds the proxy's spare source, and the next call makes another. The gates are `PendingAllocationTests`.
 
 **Failure paths.** A rejected call allocates the `ResilienceException` it throws and the stack trace recorded while it unwinds: 1,160 B for an open circuit, an exhausted rate limit and an open circuit under all policies, the same exception each time. A retry that fails twice and then succeeds, with no backoff so that the whole call runs on one thread, allocates 592 B, which is the two exceptions the inner call throws. The benchmark rows above that read 912 B and 952 B come from other captures, which await the call and, for the retry, wait on `Task.Delay`; the gates measure a synchronous wait on the calling thread, so the figures differ by the way the exception is observed.
 
@@ -136,7 +136,7 @@ A call that has finished has given the `[Timeout]` source back, so it costs the 
 - **No boxing** — `CircuitBreakerFsm` and `RateLimiter` use `long` fields; enum values cast to/from `long` is a no-op at the CPU level.
 - **No closures, no delegates** — the proxy is a concrete class with a concrete method. Nothing is captured.
 - **No LINQ on the hot path** — branching is compiled into `if` checks and a `for` loop. Values are read from `readonly` fields holding sealed policy objects; no allocation per call, and the per-attempt `CancellationTokenSource` is created only when a per-attempt timeout is set.
-- **A linked `CancellationTokenSource` is the only per-call allocation on a warmed, synchronously completing happy path** — one per call when `[Timeout]` is configured and the caller's token can be cancelled. Calls that are still pending, first or overlapping `[Timeout]` calls and per-attempt timeouts allocate as described above.
+- **A linked `CancellationTokenSource` is the only per-call allocation on a warmed, synchronously completing happy path of a method that does not return `Task<T>`** — one per call when `[Timeout]` is configured and the caller's token can be cancelled. Calls that are still pending, first or overlapping `[Timeout]` calls and per-attempt timeouts allocate as described above.
 
 ## Running the benchmarks yourself
 

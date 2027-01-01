@@ -11,7 +11,7 @@ Retry, timeout, rate limiting and circuit breaking for .NET, declared as attribu
 
 ## Why ZeroAlloc.Resilience
 
-- **0 B per warmed, sequential call that completes synchronously**, through `[Retry]`, `[CircuitBreaker]`, `[RateLimit]` and `[Timeout]` without a per-attempt timeout, asserted by tests on every run. A call that is still pending boxes its state machine, a `[Timeout]` call whose `CancellationToken` can be cancelled needs a linked source, and a first or overlapping `[Timeout]` call creates a source. Polly v8 allocates a 64 B `ResilienceContext` per call.
+- **0 B per warmed, sequential call that completes synchronously**, through `[Retry]`, `[CircuitBreaker]`, `[RateLimit]` and `[Timeout]` without a per-attempt timeout, asserted by tests on every run. A `Task<T>` method allocates the task it returns, a call that is still pending boxes its state machine, a `[Timeout]` call whose `CancellationToken` can be cancelled needs a linked source, and a first or overlapping `[Timeout]` call creates a source. Polly v8 allocates a 64 B `ResilienceContext` per call.
 - **20× and 23× faster than Polly v8** on the retry and circuit-breaker happy paths, and 7.7× faster with all four policies stacked, measured in the same run.
 - **Works under NativeAOT and trimming.** The proxy is plain generated code with no reflection, published as a NativeAOT app in CI.
 - **Mistakes surface at compile time.** A misspelled fallback, an invalid attribute value or a timeout on a method without a `CancellationToken` is a compiler diagnostic.
