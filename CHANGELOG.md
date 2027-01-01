@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.1.1](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/compare/v4.1.0...v4.1.1) (2027-01-01)
+
+
+### Performance Improvements
+
+* reuse the timeout source, pin pending and failure allocations ([#330](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/issues/330)) ([e414ead](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/commit/e414ead9f12d845ec205065255b2fe6cfb09dc0d))
+
 ## [4.1.0](https://github.com/ZeroAlloc-Net/ZeroAlloc.Resilience/compare/v4.0.1...v4.1.0) (2026-11-23)
 
 
