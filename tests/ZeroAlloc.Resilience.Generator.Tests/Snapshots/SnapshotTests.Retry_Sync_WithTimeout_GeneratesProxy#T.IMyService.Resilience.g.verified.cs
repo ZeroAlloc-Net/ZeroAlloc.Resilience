@@ -20,6 +20,7 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
     private readonly global::T.IMyService _inner;
     private readonly global::ZeroAlloc.Resilience.RetryPolicy _retry;
     private readonly global::ZeroAlloc.Resilience.TimeoutPolicy _timeout;
+    private global::System.Threading.CancellationTokenSource? __pooledTotalCts;
 
     public IMyServiceResilienceProxy(global::T.IMyService inner, MyServiceResiliencePolicies policies)
     {
@@ -32,9 +33,11 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
 
     public string Get(string id, global::System.Threading.CancellationToken ct)
     {
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_timeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         for (int __attempt = 0; __attempt < _retry.MaxAttempts; __attempt++)
         {
@@ -70,6 +73,13 @@ internal sealed class IMyServiceResilienceProxy : global::T.IMyService
         }
         // All attempts exhausted
         throw new global::ZeroAlloc.Resilience.ResilienceException((__totalCts.IsCancellationRequested ? global::ZeroAlloc.Resilience.ResiliencePolicy.Timeout : global::ZeroAlloc.Resilience.ResiliencePolicy.Retry), (__totalCts.IsCancellationRequested ? "Total timeout elapsed." : "All retry attempts failed."), __lastEx);
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
 }

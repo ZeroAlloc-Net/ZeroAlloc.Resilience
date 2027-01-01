@@ -139,6 +139,34 @@ public class CircuitBreakerPolicyTests : IDisposable
     }
 
     [Fact]
+    public void SuccessesWithNoFailures_LeaveTheCountAtZero()
+    {
+        // The count is only written when it is not zero; many successes must not disturb it.
+        for (var i = 0; i < 100; i++)
+            _cb.OnSuccess();
+        _cb.OnFailure(new Exception());
+        _cb.OnFailure(new Exception());
+        _cb.State.Should().Be(CircuitBreakerState.Closed); // trips at 3, not earlier
+        _cb.OnFailure(new Exception());
+        _cb.State.Should().Be(CircuitBreakerState.Open);
+    }
+
+    [Fact]
+    public void ClosingFromHalfOpen_ResetsTheFailureCount()
+    {
+        using var cb = new CircuitBreakerPolicy(maxFailures: 2, resetMs: 30, halfOpenProbes: 1, _time);
+        cb.OnFailure(new Exception());
+        cb.OnFailure(new Exception());
+        _time.Advance(TimeSpan.FromMilliseconds(30));
+        cb.State.Should().Be(CircuitBreakerState.HalfOpen);
+        cb.OnSuccess();
+        cb.State.Should().Be(CircuitBreakerState.Closed);
+
+        cb.OnFailure(new Exception()); // the count restarted: one failure of two
+        cb.State.Should().Be(CircuitBreakerState.Closed);
+    }
+
+    [Fact]
     public void HalfOpenProbes_MultipleSuccessesRequired_ToClose()
     {
         using var cb = new CircuitBreakerPolicy(maxFailures: 2, resetMs: 30, halfOpenProbes: 3, _time);

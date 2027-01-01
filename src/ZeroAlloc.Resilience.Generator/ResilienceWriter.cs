@@ -63,6 +63,8 @@ internal static class ResilienceWriter
         sb.AppendLine($"    private readonly {model.InterfaceFqn} _inner;");
         foreach (var slot in used)
             sb.AppendLine($"    private readonly {slot.TypeFqn} {slot.FieldName};");
+        if (model.Methods.Any(m => m.Timeout is not null))
+            sb.AppendLine($"    private global::System.Threading.CancellationTokenSource? {PooledTotalCts};");
         sb.AppendLine();
 
         // The constructor copies each slot, so changing the policies afterwards only affects
@@ -349,6 +351,9 @@ internal static class ResilienceWriter
             WriteSingleCall(sb, method, hasTotalTimeout);
         }
 
+        if (hasTotalTimeout)
+            WriteTotalTimeoutRelease(sb);
+
         sb.AppendLine("    }");
         sb.AppendLine();
     }
@@ -390,15 +395,44 @@ internal static class ResilienceWriter
         sb.AppendLine();
     }
 
-    // The total-timeout source, linked to the caller's token when the method has one.
+    // The one spare total-timeout source a proxy keeps between calls.
+    private const string PooledTotalCts = "__pooledTotalCts";
+
+    // The total-timeout source. A caller token that can never be cancelled, and a method without
+    // a token, have nothing to link to, so the call takes the proxy's spare source, or makes one,
+    // and WriteTotalTimeoutRelease hands it back. A linked source cannot be reused, so a caller
+    // token that can be cancelled gets a new linked source per call.
     private static void WriteTotalTimeoutSource(StringBuilder sb, MethodModel method)
     {
-        if (method.CancellationTokenParamName is not null)
-            sb.AppendLine($"        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource({method.CancellationTokenParamName});");
+        const string source = "global::System.Threading.CancellationTokenSource";
+        var rent = $"global::System.Threading.Interlocked.Exchange(ref {PooledTotalCts}, null) ?? new {source}()";
+        if (method.CancellationTokenParamName is { } token)
+        {
+            sb.AppendLine($"        var __pooled = !{token}.CanBeCanceled;");
+            sb.AppendLine($"        var __totalCts = __pooled ? ({rent}) : {source}.CreateLinkedTokenSource({token});");
+        }
         else
-            sb.AppendLine("        using var __totalCts = new global::System.Threading.CancellationTokenSource();");
+        {
+            sb.AppendLine("        const bool __pooled = true;");
+            sb.AppendLine($"        var __totalCts = {rent};");
+        }
         sb.AppendLine($"        __totalCts.CancelAfter({method.TimeoutSlot!.FieldName}.TotalMs);");
-        sb.AppendLine();
+        sb.AppendLine("        try");
+        sb.AppendLine("        {");
+    }
+
+    // A pooled source goes back only when TryReset succeeds, which it does not once the timeout
+    // has fired or the source was cancelled: such a source is disposed, never reused. A second
+    // call that returns while the spare slot is taken disposes its source too.
+    private static void WriteTotalTimeoutRelease(StringBuilder sb)
+    {
+        sb.AppendLine("        }");
+        sb.AppendLine("        finally");
+        sb.AppendLine("        {");
+        sb.AppendLine($"            if (!(__pooled && __totalCts.TryReset()");
+        sb.AppendLine($"                && global::System.Threading.Interlocked.CompareExchange(ref {PooledTotalCts}, __totalCts, null) is null))");
+        sb.AppendLine("                __totalCts.Dispose();");
+        sb.AppendLine("        }");
     }
 
     private static void WriteRetryLoop(StringBuilder sb, MethodModel method, bool hasTotalTimeout)

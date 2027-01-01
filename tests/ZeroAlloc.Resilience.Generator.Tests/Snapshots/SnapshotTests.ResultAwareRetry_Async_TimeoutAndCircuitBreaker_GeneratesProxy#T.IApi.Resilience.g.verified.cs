@@ -22,6 +22,7 @@ internal sealed class IApiResilienceProxy : global::T.IApi
     private readonly global::ZeroAlloc.Resilience.RetryPolicy _retry;
     private readonly global::ZeroAlloc.Resilience.TimeoutPolicy _timeout;
     private readonly global::ZeroAlloc.Resilience.CircuitBreakerPolicy _circuitBreaker;
+    private global::System.Threading.CancellationTokenSource? __pooledTotalCts;
 
     public IApiResilienceProxy(global::T.IApi inner, ApiResiliencePolicies policies)
     {
@@ -40,9 +41,11 @@ internal sealed class IApiResilienceProxy : global::T.IApi
             return global::ZeroAlloc.Results.Result<string>.Failure("Circuit breaker is open.");
         }
 
-        using var __totalCts = global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var __pooled = !ct.CanBeCanceled;
+        var __totalCts = __pooled ? (global::System.Threading.Interlocked.Exchange(ref __pooledTotalCts, null) ?? new global::System.Threading.CancellationTokenSource()) : global::System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
         __totalCts.CancelAfter(_timeout.TotalMs);
-
+        try
+        {
         global::System.Exception? __lastEx = null;
         global::ZeroAlloc.Results.Result<string> __lastResult = default;
         bool __lastWasResult = false;
@@ -96,6 +99,13 @@ internal sealed class IApiResilienceProxy : global::T.IApi
         // All attempts exhausted, or a failure that is not retried
         if (__lastWasResult) return __lastResult;
         return global::ZeroAlloc.Results.Result<string>.Failure((__totalCts.IsCancellationRequested ? "Total timeout elapsed." : (__lastEx?.Message ?? "All retry attempts failed.")));
+        }
+        finally
+        {
+            if (!(__pooled && __totalCts.TryReset()
+                && global::System.Threading.Interlocked.CompareExchange(ref __pooledTotalCts, __totalCts, null) is null))
+                __totalCts.Dispose();
+        }
     }
 
 }
